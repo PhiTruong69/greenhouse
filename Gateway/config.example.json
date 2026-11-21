@@ -5,6 +5,9 @@
   "coreiot_port": 1883,
   "gateway_token": "ACCESS_TOKEN_CUA_DEVICE_GATEWAY",
   "device_type": "default",
-  "nodes": { "1": "Node1-Garden" },
-  "node_timeout_s": 60
+  "nodes": {
+    "1": "Node1-Garden"
+  },
+  "node_timeout_s": 60,
+  "db_path": "gateway.db"
 }

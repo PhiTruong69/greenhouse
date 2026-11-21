@@ -1,25 +1,20 @@
 // protocol.h – Gói tin ESP-NOW dùng chung giữa Node 1 và Bridge (T06).
 // Mọi gói: header + payload + CRC16 (Modbus) ở 2 byte cuối, struct packed.
+// Hai chiều: Node gửi TELEMETRY, Bridge trả ACK (Node gửi lại nếu không có ACK).
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
 
-#define PROTO_VERSION   1
+#define PROTO_VERSION   2   // v2: Node 1 chỉ đo, bỏ lệnh bơm (bơm chuyển sang Node 2)
 #define ESPNOW_CHANNEL  1   // Node và Bridge phải cùng kênh
 
 enum MsgType : uint8_t {
   MSG_TELEMETRY = 1,  // Node -> Bridge, Bridge trả MSG_ACK
-  MSG_ACK       = 2,  // hai chiều, xác nhận gói theo ackSeq
-  MSG_CMD       = 3,  // Bridge -> Node, Node trả MSG_ACK
-};
-
-enum CmdId : uint8_t {
-  CMD_SET_PUMP = 1,   // value: 0 tắt, 1 bật; durationS: 0 = mặc định tối đa
+  MSG_ACK       = 2,  // Bridge -> Node, xác nhận gói theo ackSeq
 };
 
 enum AckResult : uint8_t {
-  ACK_OK          = 0,
-  ACK_ERR_UNKNOWN = 1,  // lệnh không hỗ trợ
+  ACK_OK = 0,
 };
 
 // Cờ trong TelemetryPkt.status
@@ -38,7 +33,6 @@ struct __attribute__((packed)) TelemetryPkt {
   uint16_t airHum_x10;   // %RH x10
   uint16_t soilRaw;      // ADC 12-bit
   uint8_t  soilPct;      // 0..100
-  uint8_t  pumpOn;       // 0/1
   uint8_t  status;       // STATUS_*
   uint16_t crc;
 };
@@ -47,14 +41,6 @@ struct __attribute__((packed)) AckPkt {
   PktHeader h;
   uint16_t ackSeq;  // seq của gói được xác nhận
   uint8_t  result;  // AckResult
-  uint16_t crc;
-};
-
-struct __attribute__((packed)) CmdPkt {
-  PktHeader h;
-  uint8_t  cmd;        // CmdId
-  uint8_t  value;
-  uint16_t durationS;
   uint16_t crc;
 };
 

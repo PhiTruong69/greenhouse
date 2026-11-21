@@ -22,13 +22,6 @@ static QueueHandle_t rxQueue;
 static NodeInfo      nodes[MAX_NODES + 1];
 static uint16_t      txSeq = 0;
 
-// Lệnh đang chờ ACK (mỗi lúc chỉ một lệnh)
-static bool     pending = false;
-static CmdPkt   pendingCmd;
-static uint32_t pendingId = 0;
-static uint8_t  retries = 0;
-static uint32_t lastTxMs = 0;
-
 // Thêm một peer ESP-NOW (nếu chưa có).
 static void addPeer(const uint8_t *mac) {
   if (esp_now_is_peer_exist(mac)) return;
@@ -74,49 +67,21 @@ static void sendAck(uint8_t nodeId, uint16_t ackSeq) {
   esp_now_send(nodes[nodeId].mac, (const uint8_t *)&a, sizeof(a));
 }
 
-// Xử lý một gói nhận được. Trả về true nếu tạo ra sự kiện.
-static bool handlePacket(const RxItem &it, LinkEvent &ev) {
-  if (it.len < sizeof(PktHeader)) return false;
-  PktHeader h;
-  memcpy(&h, it.data, sizeof(h));
-  if (h.version != PROTO_VERSION || h.nodeId < 1 || h.nodeId > MAX_NODES) return false;
+// Xử lý một gói nhận được. Trả về true nếu là telemetry mới.
+static bool handlePacket(const RxItem &it, TelemetryPkt &tel) {
+  if (it.len != sizeof(TelemetryPkt)) return false;
+  memcpy(&tel, it.data, sizeof(tel));
+  const PktHeader &h = tel.h;
+  if (h.version != PROTO_VERSION || h.type != MSG_TELEMETRY || h.nodeId < 1 || h.nodeId > MAX_NODES) return false;
+  if (!proto_check(tel)) return false;
 
-  // Telemetry từ node: luôn ACK, chỉ báo lên nếu không trùng
-  if (h.type == MSG_TELEMETRY && it.len == sizeof(TelemetryPkt)) {
-    TelemetryPkt t;
-    memcpy(&t, it.data, sizeof(t));
-    if (!proto_check(t)) return false;
-    learnNode(h.nodeId, it.mac);
-    sendAck(h.nodeId, t.h.seq);
-
-    NodeInfo &n = nodes[h.nodeId];
-    if ((int32_t)t.h.seq == n.lastTelSeq) return false;
-    n.lastTelSeq = t.h.seq;
-
-    ev = {};
-    ev.type = EV_TELEMETRY;
-    ev.nodeId = h.nodeId;
-    ev.tel = t;
-    return true;
-  }
-
-  // ACK của node cho lệnh đang chờ
-  if (h.type == MSG_ACK && it.len == sizeof(AckPkt)) {
-    AckPkt a;
-    memcpy(&a, it.data, sizeof(a));
-    if (!proto_check(a)) return false;
-    if (!pending || h.nodeId != pendingCmd.h.nodeId || a.ackSeq != pendingCmd.h.seq) return false;
-    pending = false;
-
-    ev = {};
-    ev.type = EV_CMD_RESULT;
-    ev.nodeId = h.nodeId;
-    ev.requestId = pendingId;
-    ev.ok = true;
-    ev.result = a.result;
-    return true;
-  }
-  return false;
+  // Luôn ACK (kể cả gói trùng, vì node gửi lại khi ACK trước bị mất), chỉ báo lên nếu không trùng
+  learnNode(h.nodeId, it.mac);
+  sendAck(h.nodeId, h.seq);
+  NodeInfo &n = nodes[h.nodeId];
+  if ((int32_t)h.seq == n.lastTelSeq) return false;
+  n.lastTelSeq = h.seq;
+  return true;
 }
 
 void link_begin() {
@@ -133,49 +98,11 @@ void link_begin() {
   esp_now_register_recv_cb(onRecv);
 }
 
-LinkSendResult link_sendCommand(uint8_t nodeId, uint8_t cmd, uint8_t value, uint16_t durationS, uint32_t requestId) {
-  if (nodeId < 1 || nodeId > MAX_NODES || !nodes[nodeId].known) return LINK_ERR_UNKNOWN_NODE;
-  if (pending) return LINK_ERR_BUSY;
-
-  pendingCmd = {};
-  pendingCmd.h = {PROTO_VERSION, MSG_CMD, nodeId, ++txSeq};
-  pendingCmd.cmd = cmd;
-  pendingCmd.value = value;
-  pendingCmd.durationS = durationS;
-  proto_seal(pendingCmd);
-
-  pending = true;
-  pendingId = requestId;
-  retries = 0;
-  lastTxMs = millis();
-  esp_now_send(nodes[nodeId].mac, (const uint8_t *)&pendingCmd, sizeof(pendingCmd));
-  return LINK_SENT;
-}
-
-bool link_poll(LinkEvent &ev, TickType_t wait) {
-  // 1. Gói nhận được
+bool link_receiveTelemetry(TelemetryPkt &tel, TickType_t wait) {
   RxItem it;
   while (xQueueReceive(rxQueue, &it, wait) == pdTRUE) {
     wait = 0;  // chỉ chờ gói đầu tiên, các gói sau lấy ngay nếu có
-    if (handlePacket(it, ev)) return true;
-  }
-
-  // 2. Lệnh quá hạn chờ ACK: gửi lại hoặc báo thất bại
-  if (pending && millis() - lastTxMs >= CMD_ACK_TIMEOUT_MS) {
-    uint8_t nodeId = pendingCmd.h.nodeId;
-    if (retries < CMD_MAX_RETRIES) {
-      retries++;
-      lastTxMs = millis();
-      esp_now_send(nodes[nodeId].mac, (const uint8_t *)&pendingCmd, sizeof(pendingCmd));
-    } else {
-      pending = false;
-      ev = {};
-      ev.type = EV_CMD_RESULT;
-      ev.nodeId = nodeId;
-      ev.requestId = pendingId;
-      ev.ok = false;
-      return true;
-    }
+    if (handlePacket(it, tel)) return true;
   }
   return false;
 }

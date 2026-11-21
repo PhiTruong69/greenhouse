@@ -67,7 +67,7 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
 <div class="wrap">
   <header style="display:flex;flex-direction:column;gap:8px">
     <h1>Kiến trúc nhà kính thông minh – bản rút gọn</h1>
-    <p class="lead">Đăng ký 10 điểm công nghệ (tính tối đa 8, dư 2 điểm phòng khi bị chấm một phần) và 1 điểm nâng cao. 2 node ESP32-S3, 1 bridge NodeMCU, 1 gateway PC. Chỉ Node 1 có cảm biến.</p>
+    <p class="lead">Đăng ký 10 điểm công nghệ (tính tối đa 8, dư 2 điểm phòng khi bị chấm một phần) và 1 điểm nâng cao. 2 node ESP32-S3, 1 bridge NodeMCU, 1 gateway PC. Node 1 chỉ đo (cảm biến), Node 2 chỉ điều khiển (quạt, bơm).</p>
   </header>
 
   <section class="score" aria-label="Tóm tắt">
@@ -84,11 +84,11 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
       <thead><tr><th>Mã</th><th>Yếu tố</th><th>Hiện thực ở đâu</th><th class="num">Điểm</th></tr></thead>
       <tbody>
         <tr><td><span class="chip">T02</span></td><td>Cảm biến Modbus RS485</td><td>Node 1 đọc SHT20 RS485 (nhiệt độ, độ ẩm không khí)</td><td class="num">1.0</td></tr>
-        <tr><td><span class="chip">T06</span></td><td>ESP-NOW</td><td>Node 1 ⇄ Bridge, hai chiều có ACK</td><td class="num">1.5</td></tr>
-        <tr><td><span class="chip">T08</span></td><td>IoT Gateway trên PC</td><td>Gom dữ liệu từ Bridge, gửi CoreIOT, nhận RPC bật bơm và chuyển xuống Node 1</td><td class="num">1.0</td></tr>
+        <tr><td><span class="chip">T06</span></td><td>ESP-NOW</td><td>Node 1 ⇄ Bridge, hai chiều: telemetry + ACK, gửi lại khi mất ACK</td><td class="num">1.5</td></tr>
+        <tr><td><span class="chip">T08</span></td><td>IoT Gateway trên PC</td><td>Gom dữ liệu từ Bridge, gửi CoreIOT dưới tên sub-device <code>Node1-Garden</code></td><td class="num">1.0</td></tr>
         <tr><td><span class="chip">T15</span></td><td>Gateway CoreIOT đồng bộ với gateway local</td><td>Sub-device tự tạo, trạng thái online, đồng bộ ngưỡng, gửi bù khi mất mạng</td><td class="num">2.0</td></tr>
         <tr><td><span class="chip">T11</span></td><td>Template, dashboard, điều khiển từ xa</td><td>CoreIOT</td><td class="num">1.0</td></tr>
-        <tr><td><span class="chip">T12</span></td><td>RuleChain</td><td>Đất khô → bơm Node 1 · nhiệt độ Node 1 cao → quạt Node 2</td><td class="num">1.0</td></tr>
+        <tr><td><span class="chip">T12</span></td><td>RuleChain</td><td>Số liệu Node 1 → điều khiển Node 2: đất khô → bơm · nóng → quạt</td><td class="num">1.0</td></tr>
         <tr><td><span class="chip">T13</span></td><td>Notification</td><td>Email khi vượt ngưỡng hoặc node offline</td><td class="num">0.5</td></tr>
         <tr><td><span class="chip">T14</span></td><td>OTA firmware</td><td>Node 2 (kết nối trực tiếp CoreIOT)</td><td class="num">2.0</td></tr>
         <tr><td><span class="chip n">N06</span></td><td>Dashboard riêng, detect và record sự kiện</td><td>Web app đọc CoreIOT API, ghi log sự kiện</td><td class="num">+1.0</td></tr>
@@ -107,7 +107,7 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
       <span><i class="sw usr"></i>Truy cập API</span>
     </div>
     <div class="diagram">
-<svg viewBox="0 0 1160 560" role="img" aria-label="Node 1 có SHT20 RS485 gửi ESP-NOW tới Bridge NodeMCU, Bridge nối USB vào Gateway PC, Gateway lên CoreIOT; Node 2 chỉ có relay, kết nối trực tiếp CoreIOT và nhận OTA; RuleChain dùng nhiệt độ Node 1 để bật quạt Node 2">
+<svg viewBox="0 0 1160 560" role="img" aria-label="Node 1 chỉ đo, gửi ESP-NOW tới Bridge NodeMCU, Bridge nối USB vào Gateway PC, Gateway lên CoreIOT; Node 2 có relay quạt và bơm, kết nối trực tiếp CoreIOT và nhận OTA; RuleChain dùng số liệu Node 1 để bật quạt và bơm ở Node 2">
   <defs>
     <marker id="aT" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-tel" d="M0,0 L10,5 L0,10 z"/></marker>
     <marker id="aC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-cmd" d="M0,0 L10,5 L0,10 z"/></marker>
@@ -124,10 +124,10 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
 
   <!-- Node 1 -->
   <rect class="box" x="20" y="55" width="190" height="130" rx="8"/>
-  <text class="t" x="34" y="79">Node 1 – Vườn</text>
+  <text class="t" x="34" y="79">Node 1 – Vườn (chỉ đo)</text>
   <text class="s" x="34" y="101">SHT20 RS485 Modbus (T02)</text>
   <text class="s" x="34" y="119">Độ ẩm đất (analog)</text>
-  <text class="s" x="34" y="137">Relay bơm</text>
+  <text class="s" x="34" y="137">Không có relay</text>
   <text class="s" x="34" y="155">ESP-NOW, không dùng WiFi</text>
   <text class="s" x="34" y="173">Sub-device của gateway</text>
 
@@ -142,14 +142,14 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
   <rect class="box" x="520" y="55" width="240" height="105" rx="8"/>
   <text class="t" x="534" y="79">Gateway core (T08 · T15)</text>
   <text class="s" x="534" y="101">Serial ⇄ MQTT Gateway API</text>
-  <text class="s" x="534" y="119">Chuyển RPC xuống Node 1</text>
+  <text class="s" x="534" y="119">Sub-device, online/offline</text>
   <text class="s" x="534" y="137">Đồng bộ ngưỡng (attribute)</text>
   <text class="s" x="534" y="155">SQLite: lưu khi mất mạng</text>
 
   <!-- Node 2 -->
   <rect class="box" x="20" y="370" width="190" height="115" rx="8"/>
   <text class="t" x="34" y="394">Node 2 – Điều khiển</text>
-  <text class="s" x="34" y="416">Relay quạt + đèn</text>
+  <text class="s" x="34" y="416">Relay quạt + bơm</text>
   <text class="s" x="34" y="434">Không gắn cảm biến</text>
   <text class="s" x="34" y="452">Nhận OTA (T14)</text>
   <text class="s" x="34" y="470">WiFi, nối thẳng CoreIOT</text>
@@ -162,7 +162,7 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
 
   <rect class="box" x="880" y="155" width="240" height="72" rx="8"/>
   <text class="t" x="894" y="178">RuleChain (T12)</text>
-  <text class="s" x="894" y="197">đất khô → bơm (Node 1)</text>
+  <text class="s" x="894" y="197">đất Node 1 khô → bơm Node 2</text>
   <text class="s" x="894" y="215">nhiệt độ Node 1 cao → quạt Node 2</text>
 
   <rect class="box" x="880" y="245" width="240" height="52" rx="8"/>
@@ -189,33 +189,30 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
   <!-- Node1 <-> Bridge -->
   <path class="tel" d="M210,100 H298" marker-end="url(#aT)"/>
   <text class="lbl tel" x="255" y="93" text-anchor="middle">ESP-NOW</text>
-  <path class="cmd" d="M300,135 H212" marker-end="url(#aC)"/>
-  <text class="lbl cmd" x="255" y="153" text-anchor="middle">lệnh bơm</text>
+  <path class="tel" d="M300,135 H212" marker-end="url(#aT)"/>
+  <text class="lbl tel" x="255" y="153" text-anchor="middle">ACK</text>
 
   <!-- Bridge <-> core -->
   <path class="tel" d="M430,100 H518" marker-end="url(#aT)"/>
   <text class="lbl tel" x="474" y="93" text-anchor="middle">USB Serial</text>
-  <path class="cmd" d="M520,135 H432" marker-end="url(#aC)"/>
-  <text class="lbl cmd" x="474" y="153" text-anchor="middle">JSON lệnh</text>
 
   <!-- core <-> CoreIOT -->
   <path class="tel" d="M760,85 H878" marker-end="url(#aT)"/>
   <text class="lbl tel" x="820" y="78" text-anchor="middle">MQTT Gateway API</text>
   <path class="cmd" d="M880,120 H762" marker-end="url(#aC)"/>
-  <text class="lbl cmd" x="820" y="138" text-anchor="middle">RPC · attributes</text>
+  <text class="lbl cmd" x="820" y="138" text-anchor="middle">ngưỡng (attributes)</text>
 
   <!-- CoreIOT internal -->
   <path class="tel" d="M1000,135 V153" marker-end="url(#aT)"/>
-  <path class="cmd" d="M1120,175 H1128 V95 H1122" marker-end="url(#aC)"/>
   <path class="cmd" d="M1120,210 H1134 V405 H1122" marker-end="url(#aC)"/>
   <path class="cmd" d="M880,205 H870 V270 H878" marker-end="url(#aC)"/>
   <path class="cmd" d="M1000,462 V439" marker-end="url(#aC)"/>
 
   <!-- Node2 <-> CoreIOT -->
   <path class="tel" d="M210,395 H878" marker-end="url(#aT)"/>
-  <text class="lbl tel" x="545" y="388" text-anchor="middle">WiFi · MQTT trực tiếp: trạng thái quạt, đèn, fw_version</text>
+  <text class="lbl tel" x="545" y="388" text-anchor="middle">WiFi · MQTT trực tiếp: trạng thái quạt, bơm, fw_version</text>
   <path class="cmd" d="M880,425 H212" marker-end="url(#aC)"/>
-  <text class="lbl cmd" x="545" y="443" text-anchor="middle">RPC quạt/đèn · tải firmware OTA</text>
+  <text class="lbl cmd" x="545" y="443" text-anchor="middle">RPC setFan / setPump · tải firmware OTA</text>
 
   <!-- N06 <-> CoreIOT -->
   <path class="usr" d="M800,505 H845 V335 H878" marker-end="url(#aU)"/>
@@ -239,12 +236,12 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
       </div>
       <div class="flow">
         <h3>B. Tự tưới khi đất khô</h3>
-        <div class="codes">T12 → T13 → T15 → T08 → T06</div>
+        <div class="codes">T02 → T08 → T12 → T13 → Node 2</div>
         <ol>
-          <li>Độ ẩm đất &lt; <code>soil_min</code>: RuleChain tạo alarm và gửi email.</li>
-          <li>RuleChain gửi RPC <code>setPump</code> cho <code>Node1-Garden</code>.</li>
-          <li>RPC đi qua <code>v1/gateway/rpc</code> tới Gateway, rồi xuống Bridge.</li>
-          <li>Bridge gửi ESP-NOW, Node 1 bật relay bơm và báo lại.</li>
+          <li>Độ ẩm đất của <code>Node1-Garden</code> &lt; <code>soil_min</code>: RuleChain tạo alarm và gửi email.</li>
+          <li>RuleChain đổi originator theo relation sang <code>Node2-Control</code>.</li>
+          <li>Gửi RPC <code>setPump</code> (chạy 30 s) qua MQTT trực tiếp tới Node 2.</li>
+          <li>Node 2 bật relay bơm, tự tắt khi hết giờ, báo telemetry <code>pump</code>.</li>
         </ol>
       </div>
       <div class="flow">
@@ -253,7 +250,7 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
         <ol>
           <li>Nhiệt độ từ SHT20 của <code>Node1-Garden</code> vào RuleChain.</li>
           <li>Nhiệt độ &gt; <code>temp_max</code>: đổi originator theo relation sang <code>Node2-Control</code>.</li>
-          <li>Gửi RPC <code>setFan</code>, Node 2 bật quạt. Người dùng cũng bật tắt quạt, đèn trên dashboard.</li>
+          <li>Gửi RPC <code>setFan</code>, Node 2 bật quạt. Người dùng cũng bật tắt quạt, bơm trên dashboard.</li>
         </ol>
       </div>
       <div class="flow">
@@ -297,17 +294,17 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
         <tr><td>SHT20 RS485 (nhiệt độ, độ ẩm, Modbus RTU)</td><td>Node 1 – T02</td><td class="num">1</td><td class="num">~100–200k</td></tr>
         <tr><td>Module TTL ↔ RS485 tự đảo chiều, 3.3V</td><td>Node 1 – T02</td><td class="num">1</td><td class="num">~30k</td></tr>
         <tr><td>Cảm biến độ ẩm đất điện dung v2.0</td><td>Node 1</td><td class="num">1</td><td class="num">~25k</td></tr>
-        <tr><td>Relay 1 kênh 5V có opto + bơm chìm mini 3–6V + ống silicon</td><td>Node 1 – bơm</td><td class="num">1</td><td class="num">~55k</td></tr>
-        <tr><td>Relay 2 kênh 5V có opto</td><td>Node 2 – quạt, đèn</td><td class="num">1</td><td class="num">~35k</td></tr>
-        <tr><td>Quạt 5V 4010/5010 + LED 5 mm, điện trở 220 Ω</td><td>Node 2</td><td class="num">1</td><td class="num">~25k</td></tr>
+        <tr><td>Bơm chìm mini 3–6V + ống silicon</td><td>Node 2 – bơm (relay kênh 2)</td><td class="num">1</td><td class="num">~30k</td></tr>
+        <tr><td>Relay 2 kênh 5V có opto</td><td>Node 2 – quạt, bơm</td><td class="num">1</td><td class="num">~35k</td></tr>
+        <tr><td>Quạt 5V 4010/5010</td><td>Node 2 – quạt (relay kênh 1)</td><td class="num">1</td><td class="num">~20k</td></tr>
         <tr><td>Module USB cái ra domino + củ sạc 5V</td><td>Nguồn riêng cho bơm, tránh ESP32 reset</td><td class="num">1</td><td class="num">~25k</td></tr>
         <tr><td>Breadboard 830 ×3, dây Dupont 3 loại, cáp USB-C data ×2</td><td>Chung</td><td class="num">—</td><td class="num">~155k</td></tr>
         <tr><td>Chậu nhỏ, đất, cốc nước</td><td>Mô hình</td><td class="num">1</td><td class="num">~20k</td></tr>
       </tbody>
-      <tfoot><tr><td colspan="3">Tổng (không tính board có sẵn)</td><td class="num">≈ 0,7 tr</td></tr></tfoot>
+      <tfoot><tr><td colspan="3">Tổng (không tính board có sẵn)</td><td class="num">≈ 0,65 tr</td></tr></tfoot>
     </table>
     </div>
-    <p class="note" style="margin-top:10px">Node 2 không cần cảm biến: RuleChain lấy nhiệt độ từ SHT20 của Node 1 để bật quạt ở Node 2. Cảm biến đất phải cắm chân ADC1 (GPIO1–10) vì ADC2 không đọc được khi bật ESP-NOW.</p>
+    <p class="note" style="margin-top:10px">Node 2 không cần cảm biến: RuleChain lấy nhiệt độ và độ ẩm đất từ Node 1 để bật quạt và bơm ở Node 2. Node 1 không cần relay. Cảm biến đất phải cắm chân ADC1 (GPIO1–10) vì ADC2 không đọc được khi bật ESP-NOW.</p>
   </section>
 
   <section>
@@ -316,10 +313,10 @@ tfoot td{font-weight:600;border-top:1.5px solid var(--line);border-bottom:0}
     <table>
       <thead><tr><th>TV</th><th>Vai trò</th><th>Mã</th><th>Việc cụ thể</th><th>Báo cáo</th><th>Giữ phần cứng</th></tr></thead>
       <tbody>
-        <tr><td><b>TV1</b></td><td>Node vườn + N06</td><td><span class="chip">T02</span><span class="chip n">N06</span></td><td>Đọc SHT20 qua Modbus RS485, đọc độ ẩm đất, điều khiển relay bơm trên Node 1. Làm dashboard riêng ghi log sự kiện.</td><td>2.3.1, 3.2.1, 3.7</td><td>Node 1, SHT20, bơm</td></tr>
+        <tr><td><b>TV1</b></td><td>Node vườn + N06</td><td><span class="chip">T02</span><span class="chip n">N06</span></td><td>Đọc SHT20 qua Modbus RS485 và độ ẩm đất trên Node 1 (chỉ đo). Làm dashboard riêng ghi log sự kiện.</td><td>2.3.1, 3.2.1, 3.7</td><td>Node 1, SHT20, cảm biến đất</td></tr>
         <tr><td><b>TV2</b></td><td>ESP-NOW + Bridge</td><td><span class="chip">T06</span></td><td>Thư viện <code>protocol.h</code> dùng chung, ESP-NOW hai chiều có ACK, Bridge ⇄ Serial. Đo mất gói theo khoảng cách.</td><td>2.3.2, 3.3 · Chương 1 · tổng biên tập</td><td>NodeMCU (Bridge)</td></tr>
-        <tr><td><b>TV3</b></td><td>Node điều khiển + OTA</td><td><span class="chip">T14</span></td><td>Firmware Node 2: relay quạt và đèn, MQTT trực tiếp, RPC, OTA bằng ThingsBoard SDK. Đo OTA 10 lần.</td><td>3.2.2, 3.6.3 · Chương 6 + README</td><td>Node 2, quạt, LED</td></tr>
-        <tr><td><b>TV4</b></td><td>IoT Gateway</td><td><span class="chip">T08</span><span class="chip">T15</span></td><td>Python: đọc Serial, <code>TBGatewayMqttClient</code>, chuyển RPC xuống Bridge, đồng bộ attribute, SQLite gửi bù. Đo độ trễ.</td><td>2.3.3, 3.4</td><td>Laptop gateway</td></tr>
+        <tr><td><b>TV3</b></td><td>Node điều khiển + OTA</td><td><span class="chip">T14</span></td><td>Firmware Node 2: relay quạt và bơm (tự tắt an toàn), MQTT trực tiếp, RPC, OTA bằng ThingsBoard SDK. Đo OTA 10 lần.</td><td>3.2.2, 3.6.3 · Chương 6 + README</td><td>Node 2, quạt, bơm</td></tr>
+        <tr><td><b>TV4</b></td><td>IoT Gateway</td><td><span class="chip">T08</span><span class="chip">T15</span></td><td>Python: đọc Serial, <code>TBGatewayMqttClient</code>, sub-device online/offline, đồng bộ attribute, SQLite gửi bù. Đo độ trễ.</td><td>2.3.3, 3.4</td><td>Laptop gateway</td></tr>
         <tr><td><b>TV5</b></td><td>Nền tảng CoreIOT</td><td><span class="chip">T11</span><span class="chip">T12</span><span class="chip">T13</span></td><td>Device profile, dashboard, RuleChain tưới và quạt (relation Node 1 → Node 2), notification. Export JSON vào repo.</td><td>2.3.5, 3.6.1–3.6.2 · Chương 4 + video</td><td>—</td></tr>
       </tbody>
     </table>

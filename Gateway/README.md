@@ -1,29 +1,34 @@
-# Gateway core (T08)
+# Gateway core (T08 · T15)
 
 Chương trình Python chạy trên PC hoặc Raspberry Pi. Bridge được cắm vào máy này qua USB.
 
 - Đọc telemetry JSON từ **Bridge** qua USB Serial, gửi lên **CoreIOT** dưới tên sub-device `Node1-Garden`.
-- Nhận **RPC `setPump`** từ CoreIOT (dashboard hoặc RuleChain), chuyển xuống Bridge, Bridge gửi tiếp tới **Node 1** qua ESP-NOW, rồi trả kết quả về CoreIOT.
 - Báo node **online/offline**: tự tạo sub-device khi gateway connect, và báo offline nếu node im lặng quá `node_timeout_s` giây.
+- **Gửi bù khi mất mạng (T15):** telemetry được lưu vào SQLite, có mạng lại thì gửi kèm `ts` gốc.
+- **Đồng bộ ngưỡng (T15):** nhận `soil_min` và `temp_max` từ CoreIOT, lưu xuống SQLite.
+
+Gateway chỉ chuyển dữ liệu **lên**. Quạt và bơm nằm ở Node 2, nhận RPC thẳng từ CoreIOT qua WiFi, không đi qua gateway.
 
 ```
 Node 1 ──ESP-NOW──▶ Bridge ──USB Serial (JSON)──▶ Gateway (Python) ──MQTT Gateway API──▶ CoreIOT
-       ◀──────────        ◀─────────────────────                   ◀── RPC setPump ─────
+       ◀─── ACK ──                                                 ◀── shared attributes ──
 ```
 
 ## Cấu trúc
 
 | File | Việc |
 |---|---|
-| `main.py` | Ghép Bridge với CoreIOT: chuyển telemetry, xử lý RPC, theo dõi timeout |
-| `bridge_serial.py` | Mở cổng Serial, đọc/gửi từng dòng JSON, tự mở lại cổng khi rút/cắm Bridge |
-| `coreiot.py` | MQTT Gateway API (`tb-mqtt-client`): connect/disconnect sub-device, telemetry, RPC |
+| `main.py` | Ghép Bridge với CoreIOT: outbox, thread uplink, ngưỡng, timeout |
+| `store.py` | SQLite: bảng `outbox` (telemetry chờ gửi), bảng `settings` (ngưỡng) |
+| `bridge_serial.py` | Mở cổng Serial, đọc từng dòng JSON, tự mở lại cổng khi rút/cắm Bridge |
+| `coreiot.py` | MQTT Gateway API (`tb-mqtt-client`): connect/disconnect sub-device, telemetry, shared attribute |
 | `config.example.json` | Mẫu cấu hình. Copy thành `config.json`, file này không đưa lên git |
 | `gateway.service` | systemd service để chạy tự động trên Raspberry Pi |
 
-Gateway dùng 3 thread:
-- thread đọc Serial (`on_bridge_message`);
-- thread MQTT của thư viện (`on_rpc`);
+Gateway dùng 4 thread:
+- thread đọc Serial (`on_bridge_message`): chỉ ghi vào SQLite, không bao giờ chờ mạng;
+- thread uplink (`uplink_loop`): gửi outbox lên CoreIOT;
+- thread MQTT của thư viện (`on_attributes`);
 - thread chính, kiểm tra timeout mỗi giây.
 
 Dữ liệu dùng chung giữa các thread được bảo vệ bằng `lock`.
@@ -55,6 +60,7 @@ Dữ liệu dùng chung giữa các thread được bảo vệ bằng `lock`.
 | `device_type` | Device profile CoreIOT gán cho sub-device khi tự tạo |
 | `nodes` | Ánh xạ node id trong ESP-NOW sang tên sub-device trên CoreIOT |
 | `node_timeout_s` | Không nhận telemetry quá thời gian này thì báo node offline (Node 1 gửi mỗi 10 s) |
+| `db_path` | File SQLite, mặc định `gateway.db` trong thư mục Gateway (không đưa lên git) |
 
 ## Chạy trên PC (Windows)
 
@@ -76,34 +82,9 @@ INFO    coreiot  mqtt connected (rc=0)
 INFO    bridge   opened COM21
 INFO    gateway  bridge boot, mac 34:85:18:xx:xx:xx, channel 1
 INFO    coreiot  Node1-Garden online
-INFO    coreiot  telemetry Node1-Garden {'temperature': 27.3, 'humidity': 60.1, 'soil': 47, 'soil_raw': 2100, 'pump': 0}
-INFO    coreiot  rpc Node1-Garden {'id': 1, 'method': 'setPump', 'params': {'value': True, 'duration': 5}}
-INFO    bridge   -> {"cmd":"setPump","node":1,"value":1,"duration":5,"id":1}
-INFO    coreiot  rpc reply Node1-Garden #1 {'success': True}
+INFO    coreiot  threshold Node1-Garden soil_min = 30
+INFO    gateway  telemetry Node1-Garden x1 (latest {'temperature': 27.3, 'humidity': 60.1, 'soil': 47, 'soil_raw': 2100})
 ```
-
-## RPC hỗ trợ (cho TV5 làm dashboard và RuleChain)
-
-| Method | params | Phản hồi |
-|---|---|---|
-| `setPump` | `true`/`false`, `1`/`0`, hoặc `{"value": true, "duration": 30}` | `{"success": true}` hoặc `{"success": false, "error": "..."}` |
-| `getPump` | không cần | `true`/`false`, theo telemetry gần nhất |
-
-- `duration` tính bằng giây. Giá trị `0` hoặc bỏ trống thì node dùng giới hạn an toàn 60 s.
-- Các lỗi có thể gặp:
-  - `busy`: Bridge đang xử lý lệnh trước.
-  - `unknown node`: Bridge chưa nhận telemetry nào từ node nên chưa biết MAC.
-  - `node did not ACK`: node không trả lời sau 3 lần gửi lại.
-  - `bridge not connected`: Gateway chưa mở được cổng Serial.
-  - `bridge timeout`: Bridge không phản hồi trong 5 s.
-
-**Thử nhanh:** mở `Node1-Garden` trên CoreIOT, thêm widget **RPC debug terminal** vào một dashboard, rồi gõ:
-
-```
-setPump {"value": true, "duration": 5}
-```
-
-Widget **Switch control** dùng method `setPump` để bật/tắt và `getPump` để đọc trạng thái.
 
 ## Chạy trên Raspberry Pi
 
@@ -125,7 +106,50 @@ sudo systemctl enable --now gateway
 journalctl -u gateway -f              # xem log
 ```
 
-## Chưa làm (phần còn lại của T15)
+## T15: gửi bù khi mất mạng
 
-- **Gửi bù khi mất mạng:** lưu telemetry vào SQLite khi mất kết nối CoreIOT, có mạng lại thì gửi kèm `ts` gốc. Hiện tại, telemetry nhận được trong lúc mất mạng sẽ bị mất.
-- **Đồng bộ ngưỡng (attribute)** `soil_min`, `temp_max` từ CoreIOT xuống gateway.
+Telemetry luôn đi theo một đường duy nhất, dù có mạng hay không:
+
+```
+Bridge ─▶ on_bridge_message ─▶ SQLite outbox ─▶ uplink_loop ─▶ CoreIOT
+                                                  │ chỉ xoá khi CoreIOT xác nhận (PUBACK)
+                                                  └ mất mạng: dừng gửi, dữ liệu nằm lại
+```
+
+- Mỗi bản ghi mang `ts`, là thời điểm gateway nhận dữ liệu từ Bridge. Khi gửi bù, CoreIOT đặt từng điểm đúng vị trí trên trục thời gian, nên biểu đồ không bị đứt đoạn.
+- Dữ liệu được gửi theo thứ tự cũ nhất trước, mỗi lượt 50 bản ghi.
+- Nếu một gói gửi đi mà mất mạng trước khi có xác nhận, gói đó được gửi lại. Điểm trùng `ts` sẽ ghi đè lên nhau trên CoreIOT, nên không sinh dữ liệu trùng.
+- Gateway phát hiện mất mạng sau khoảng 45 s (MQTT keepalive 30 s). Trong khoảng này dữ liệu vẫn nằm trong SQLite, không bị mất.
+- Tắt gateway trong lúc mất mạng cũng không mất dữ liệu: lần chạy sau, gateway gửi tiếp phần còn tồn.
+
+**Lưu ý cho RuleChain (TV5):** dữ liệu gửi bù cũng đi qua RuleChain như dữ liệu mới. Các luật bật bơm và quạt phải bỏ qua bản tin cũ, nếu không, Node 2 có thể bật bơm theo số liệu đo từ lúc mất mạng. Trong script filter, kiểm tra:
+
+```js
+return Date.now() - Number(metadata.ts) < 60000;
+```
+
+### Demo luồng D
+
+1. Gateway đang chạy, dashboard hiển thị dữ liệu bình thường.
+2. Ngắt Internet của máy gateway: rút dây mạng hoặc tắt WiFi. Sau khoảng 45 s, log hiện `offline, buffered ... (N pending)`, và N tăng dần mỗi 10 s.
+3. Đợi 1–2 phút rồi bật mạng lại. Log hiện `mqtt connected`, rồi `telemetry Node1-Garden xN`.
+4. Trên dashboard, chọn khung thời gian bao trùm lúc mất mạng: biểu đồ liền mạch, không có khoảng trống.
+
+## T15: đồng bộ ngưỡng
+
+**Tạo ngưỡng trên CoreIOT:** mở `Node1-Garden`, vào tab **Attributes**, chọn **Shared attributes**, bấm **+** và thêm:
+
+| Key | Kiểu | Ví dụ |
+|---|---|---|
+| `soil_min` | Integer | `30` (%) |
+| `temp_max` | Double | `32` (°C) |
+
+Gateway lấy các giá trị này theo hai cách:
+- **Khi sub-device online:** gateway gửi yêu cầu lấy giá trị hiện tại.
+- **Khi bạn sửa giá trị trên CoreIOT:** CoreIOT đẩy giá trị mới xuống ngay.
+
+Mỗi lần nhận, gateway lưu vào SQLite và in log `threshold Node1-Garden soil_min = 30`. Lúc khởi động, gateway in lại ngưỡng của lần chạy trước.
+
+RuleChain đọc cùng các attribute này, qua node *originator attributes* với shared attribute `soil_min` và `temp_max`. Nhờ vậy, cloud và gateway luôn dùng chung một ngưỡng.
+
+Gateway không tự điều khiển theo ngưỡng. Bơm và quạt nằm ở Node 2 (nối thẳng CoreIOT qua WiFi), nên khi gateway mất mạng thì không có đường nào để gateway ra lệnh cho Node 2. Bản ngưỡng lưu ở gateway dùng để ghi log và đối chiếu.

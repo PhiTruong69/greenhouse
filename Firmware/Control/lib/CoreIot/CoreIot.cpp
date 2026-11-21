@@ -21,7 +21,8 @@ static const std::array<IAPI_Implementation *, 2U> apis = {&rpc, &ota};
 static ThingsBoard tb(mqttClient, MAX_MSG_SIZE, MAX_MSG_SIZE, Default_Max_Stack_Size, apis);
 
 static bool     subscribed = false;  // SDK tự đăng ký lại topic khi kết nối lại, chỉ cần làm 1 lần
-static bool     stateDirty = true;
+static bool     stateSent = false;  // false: cần gửi lại trạng thái (vừa kết nối)
+static bool     sentFan = false, sentPump = false;
 static uint32_t lastStateMs = 0;
 static uint32_t lastConnectTryMs = 0;
 
@@ -39,20 +40,21 @@ static bool parseOnOff(const JsonVariantConst &data) {
 // setFan: bật/tắt quạt, trả về trạng thái mới.
 static void onSetFan(const JsonVariantConst &data, JsonDocument &response) {
   relay_set(RELAY_FAN, parseOnOff(data));
-  stateDirty = true;
   response.set(relay_get(RELAY_FAN));
 }
 
-// setLight: bật/tắt đèn, trả về trạng thái mới.
-static void onSetLight(const JsonVariantConst &data, JsonDocument &response) {
-  relay_set(RELAY_LIGHT, parseOnOff(data));
-  stateDirty = true;
-  response.set(relay_get(RELAY_LIGHT));
+// setPump: bật/tắt bơm. params {"value": true, "duration": 30} (giây); không có duration
+// hoặc quá PUMP_MAX_ON_MS thì chạy tối đa PUMP_MAX_ON_MS. Trả về trạng thái mới.
+static void onSetPump(const JsonVariantConst &data, JsonDocument &response) {
+  uint32_t durMs = data["duration"].is<uint32_t>() ? data["duration"].as<uint32_t>() * 1000 : 0;
+  if (durMs == 0 || durMs > PUMP_MAX_ON_MS) durMs = PUMP_MAX_ON_MS;
+  relay_set(RELAY_PUMP, parseOnOff(data), durMs);
+  response.set(relay_get(RELAY_PUMP));
 }
 
-// getFan / getLight: widget switch trên dashboard gọi để hiển thị đúng trạng thái.
+// getFan / getPump: widget switch trên dashboard gọi để hiển thị đúng trạng thái.
 static void onGetFan(const JsonVariantConst &, JsonDocument &response) { response.set(relay_get(RELAY_FAN)); }
-static void onGetLight(const JsonVariantConst &, JsonDocument &response) { response.set(relay_get(RELAY_LIGHT)); }
+static void onGetPump(const JsonVariantConst &, JsonDocument &response) { response.set(relay_get(RELAY_PUMP)); }
 
 // ---------- OTA ----------
 
@@ -84,14 +86,14 @@ static bool connectMqtt() {
     return false;
   }
   Serial.println("[MQTT] connected");
-  stateDirty = true;
+  stateSent = false;
 
   if (!subscribed) {
     const std::array<RPC_Callback, RPC_COUNT> callbacks = {
         RPC_Callback{"setFan", onSetFan},
-        RPC_Callback{"setLight", onSetLight},
+        RPC_Callback{"setPump", onSetPump},
         RPC_Callback{"getFan", onGetFan},
-        RPC_Callback{"getLight", onGetLight},
+        RPC_Callback{"getPump", onGetPump},
     };
     const OTA_Update_Callback otaCb(FW_TITLE, FW_VERSION, &updater, &onOtaFinished, &onOtaProgress,
                                     &onOtaStart, OTA_FAIL_RETRIES, OTA_PACKET_SIZE);
@@ -132,10 +134,14 @@ void coreiot_loop() {
 
   tb.loop();  // nhận RPC, chunk OTA
 
-  if (stateDirty || millis() - lastStateMs >= STATE_PERIOD_MS) {
-    stateDirty = false;
+  // Gửi trạng thái khi vừa kết nối, khi relay đổi (RPC hoặc bơm tự tắt) và định kỳ
+  bool fan = relay_get(RELAY_FAN), pump = relay_get(RELAY_PUMP);
+  if (!stateSent || fan != sentFan || pump != sentPump || millis() - lastStateMs >= STATE_PERIOD_MS) {
+    stateSent = true;
+    sentFan = fan;
+    sentPump = pump;
     lastStateMs = millis();
-    tb.sendTelemetryData("fan", relay_get(RELAY_FAN));
-    tb.sendTelemetryData("light", relay_get(RELAY_LIGHT));
+    tb.sendTelemetryData("fan", fan);
+    tb.sendTelemetryData("pump", pump);
   }
 }

@@ -1,12 +1,13 @@
-"""Gateway core (T08): Bridge (USB Serial) <-> CoreIOT (MQTT Gateway API).
+"""Gateway core (T08 + T15): Bridge (USB Serial) -> CoreIOT (MQTT Gateway API).
 
-- Telemetry từ Bridge -> CoreIOT dưới tên sub-device (Node1-Garden).
-- RPC setPump từ CoreIOT -> lệnh JSON xuống Bridge -> Node 1; trả kết quả về CoreIOT.
+- Telemetry từ Bridge -> SQLite outbox -> thread uplink gửi lên CoreIOT dưới tên sub-device.
+  Mất mạng thì dữ liệu nằm lại trong SQLite, có mạng gửi bù kèm ts gốc.
+- Đồng bộ ngưỡng soil_min, temp_max (shared attribute của sub-device), lưu vào SQLite.
 - Node không gửi dữ liệu quá node_timeout_s giây -> báo offline.
+Điều khiển (quạt, bơm) nằm ở Node 2, nối thẳng CoreIOT, không đi qua gateway.
 
 Chạy: python main.py  (cấu hình trong config.json)
 """
-import itertools
 import json
 import logging
 import threading
@@ -15,46 +16,38 @@ from pathlib import Path
 
 from bridge_serial import BridgeSerial
 from coreiot import CoreIotGateway
+from store import Store
 
 log = logging.getLogger("gateway")
 
-TELEMETRY_KEYS = ("temperature", "humidity", "soil", "soil_raw", "pump")
-BRIDGE_TIMEOUT_S = 5  # Bridge luôn trả cmd_result trong ~1,2 s; quá 5 s coi như mất Bridge
-
-
-def parse_pump_params(params):
-    """Đọc params của setPump. Nhận: true/false, 1/0, {"value": .., "duration": ..}.
-    Trả về (bật?, số giây)."""
-    if isinstance(params, dict):
-        value = params.get("value", params.get("enabled", False))
-        duration = int(params.get("duration", 0))
-    else:
-        value, duration = params, 0
-    if isinstance(value, str):
-        value = value.lower() in ("1", "true", "on")
-    return bool(value), duration
+TELEMETRY_KEYS = ("temperature", "humidity", "soil", "soil_raw")
+THRESHOLD_KEYS = ("soil_min", "temp_max")
+UPLINK_BATCH = 50     # số bản ghi gửi mỗi lượt khi gửi bù
 
 
 class Gateway:
     def __init__(self, cfg):
         self.nodes = {int(k): v for k, v in cfg["nodes"].items()}       # node id -> tên sub-device
-        self.node_ids = {v: k for k, v in self.nodes.items()}           # tên sub-device -> node id
         self.node_timeout_s = cfg["node_timeout_s"]
 
+        self.store = Store(Path(__file__).parent / cfg.get("db_path", "gateway.db"))
+        self.thresholds = {}   # tên sub-device -> {"soil_min": .., "temp_max": ..}
+        for key, value in self.store.load_settings().items():  # khoá dạng "Node1-Garden/soil_min"
+            device, name = key.split("/", 1)
+            self.thresholds.setdefault(device, {})[name] = value
+
         self.last_seen = {}    # tên sub-device -> thời điểm nhận telemetry gần nhất
-        self.pump_state = {}   # tên sub-device -> trạng thái bơm gần nhất (cho getPump)
-        self.pending = {}      # id lệnh -> (sub-device, rpc id, thời điểm gửi)
         self.lock = threading.Lock()
-        self.cmd_ids = itertools.count(1)
+        self.uplink_wake = threading.Event()
 
         self.bridge = BridgeSerial(cfg["serial_port"], cfg["serial_baud"], self.on_bridge_message)
         self.cloud = CoreIotGateway(cfg["coreiot_host"], cfg["coreiot_port"], cfg["gateway_token"],
-                                    cfg["device_type"], self.on_rpc)
+                                    cfg["device_type"], THRESHOLD_KEYS, self.on_attributes)
 
     # ---------- Bridge -> CoreIOT ----------
 
     def on_bridge_message(self, msg):
-        """Xử lý một bản tin JSON từ Bridge (chạy trong thread đọc Serial)."""
+        """Xử lý một bản tin JSON từ Bridge (chạy trong thread đọc Serial, không bao giờ chờ mạng)."""
         kind = msg.get("type")
 
         if kind == "boot":
@@ -68,67 +61,65 @@ class Gateway:
             values = {k: msg[k] for k in TELEMETRY_KEYS if k in msg}
             with self.lock:
                 self.last_seen[device] = time.time()
-                self.pump_state[device] = bool(msg.get("pump"))
-            self.cloud.set_online(device, True)
-            self.cloud.send_telemetry(device, values, int(time.time() * 1000))
+            self.store.add_telemetry(device, int(time.time() * 1000), values)
+            self.uplink_wake.set()
+            if not self.cloud.is_connected():
+                log.info("offline, buffered %s %s (%d pending)", device, values, self.store.pending_count())
 
-        elif kind in ("cmd_result", "error"):
-            with self.lock:
-                pend = self.pending.pop(msg.get("id"), None)
-            if pend is None:
-                log.warning("bridge %s: %s", kind, msg)
-                return
-            device, req_id, _ = pend
-            if kind == "cmd_result" and msg.get("ok"):
-                self.cloud.reply_rpc(device, req_id, {"success": True})
-            else:
-                reason = msg.get("msg", "node did not ACK")
-                self.cloud.reply_rpc(device, req_id, {"success": False, "error": reason})
+    def uplink_loop(self):
+        """Thread uplink: khi có mạng, gửi outbox lên CoreIOT theo thứ tự, xoá bản ghi đã được xác nhận."""
+        while True:
+            self.uplink_wake.wait(1)
+            self.uplink_wake.clear()
+            while self.cloud.is_connected():
+                rows = self.store.oldest_telemetry(UPLINK_BATCH)
+                if not rows:
+                    break
+                by_device = {}
+                for row_id, device, ts, values in rows:
+                    by_device.setdefault(device, []).append((row_id, {"ts": ts, "values": values}))
 
-    # ---------- CoreIOT -> Bridge ----------
+                sent_ids = []
+                for device, items in by_device.items():
+                    self.cloud.set_online(device, True)
+                    if self.cloud.send_telemetry(device, [entry for _, entry in items]):
+                        sent_ids += [row_id for row_id, _ in items]
+                        log.info("telemetry %s x%d (latest %s)", device, len(items), items[-1][1]["values"])
+                if not sent_ids:
+                    break  # gửi lỗi, thử lại ở vòng sau
+                self.store.delete_telemetry(sent_ids)
+                if len(rows) == UPLINK_BATCH:
+                    log.info("backlog: %d left", self.store.pending_count())
 
-    def on_rpc(self, device, req_id, method, params):
-        """Xử lý RPC cho sub-device (chạy trong thread MQTT)."""
-        if method == "getPump":  # widget switch trên dashboard đọc trạng thái
-            with self.lock:
-                state = self.pump_state.get(device, False)
-            self.cloud.reply_rpc(device, req_id, state)
-            return
+    # ---------- Ngưỡng ----------
 
-        node = self.node_ids.get(device)
-        if method != "setPump" or node is None:
-            self.cloud.reply_rpc(device, req_id, {"success": False, "error": f"unsupported {method}"})
-            return
-
-        on, duration = parse_pump_params(params)
-        cmd_id = next(self.cmd_ids)
-        with self.lock:
-            self.pending[cmd_id] = (device, req_id, time.time())
-        cmd = {"cmd": "setPump", "node": node, "value": int(on), "duration": duration, "id": cmd_id}
-        if not self.bridge.send(cmd):
-            with self.lock:
-                self.pending.pop(cmd_id, None)
-            self.cloud.reply_rpc(device, req_id, {"success": False, "error": "bridge not connected"})
+    def on_attributes(self, device, data):
+        """Nhận shared attribute từ CoreIOT (chạy trong thread MQTT): lưu các ngưỡng vào RAM và SQLite."""
+        for key in THRESHOLD_KEYS:
+            if key in data and device:
+                with self.lock:
+                    self.thresholds.setdefault(device, {})[key] = data[key]
+                self.store.save_setting(f"{device}/{key}", data[key])
+                log.info("threshold %s %s = %s", device, key, data[key])
 
     # ---------- Theo dõi định kỳ ----------
 
     def check_timeouts(self):
-        """Báo offline cho node im lặng quá lâu; trả lỗi cho lệnh Bridge không phản hồi."""
+        """Báo offline cho node im lặng quá lâu."""
         now = time.time()
         with self.lock:
             silent = [d for d, t in self.last_seen.items() if now - t > self.node_timeout_s]
-            stale = [i for i, (_, _, t) in self.pending.items() if now - t > BRIDGE_TIMEOUT_S]
-            stale = [(i, self.pending.pop(i)) for i in stale]
-
+        if not self.cloud.is_connected():  # gửi lúc mất mạng sẽ bị treo
+            return
         for device in silent:
             self.cloud.set_online(device, False)
-        for _, (device, req_id, _) in stale:
-            self.cloud.reply_rpc(device, req_id, {"success": False, "error": "bridge timeout"})
 
     def run(self):
-        """Khởi động kết nối CoreIOT, thread đọc Bridge, rồi kiểm tra timeout mỗi giây."""
+        """Khởi động CoreIOT, thread đọc Bridge, thread uplink, rồi kiểm tra timeout mỗi giây."""
+        log.info("thresholds from last run: %s, %d telemetry pending", self.thresholds, self.store.pending_count())
         self.cloud.start()
         self.bridge.start()
+        threading.Thread(target=self.uplink_loop, name="uplink", daemon=True).start()
         while True:
             time.sleep(1)
             self.check_timeouts()

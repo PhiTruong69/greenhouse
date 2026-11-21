@@ -21,7 +21,6 @@ static bool         pending = false;
 static uint8_t      retries = 0;
 static uint32_t     lastTxMs = 0;
 static uint32_t     lost = 0;
-static int32_t      lastCmdSeq = -1;
 
 // Thêm một peer ESP-NOW (nếu chưa có).
 static void addPeer(const uint8_t *mac) {
@@ -89,47 +88,18 @@ void link_sendTelemetry(TelemetryPkt &pkt) {
   esp_now_send(bridgeMac, (const uint8_t *)&pkt, sizeof(pkt));
 }
 
-void link_sendAck(uint16_t seq, uint8_t result) {
-  AckPkt a = {};
-  a.h = {PROTO_VERSION, MSG_ACK, NODE_ID, ++txSeq};
-  a.ackSeq = seq;
-  a.result = result;
-  proto_seal(a);
-  esp_now_send(bridgeMac, (const uint8_t *)&a, sizeof(a));
-}
-
-bool link_receiveCommand(CmdPkt &cmd, TickType_t wait) {
+void link_poll(TickType_t wait) {
   RxItem it;
   while (xQueueReceive(rxQueue, &it, wait) == pdTRUE) {
     wait = 0;  // chỉ chờ gói đầu tiên, các gói sau lấy ngay nếu có
-    if (it.len < sizeof(PktHeader)) continue;
-    PktHeader h;
-    memcpy(&h, it.data, sizeof(h));
-    if (h.version != PROTO_VERSION || h.nodeId != NODE_ID) continue;
-
-    // ACK cho telemetry
-    if (h.type == MSG_ACK && it.len == sizeof(AckPkt)) {
-      AckPkt a;
-      memcpy(&a, it.data, sizeof(a));
-      if (!proto_check(a)) continue;
-      learnBridge(it.mac);
-      if (pending && a.ackSeq == pendingPkt.h.seq) pending = false;
-    }
-
-    // Lệnh từ Bridge
-    else if (h.type == MSG_CMD && it.len == sizeof(CmdPkt)) {
-      memcpy(&cmd, it.data, sizeof(cmd));
-      if (!proto_check(cmd)) continue;
-      learnBridge(it.mac);
-      if ((int32_t)cmd.h.seq == lastCmdSeq) {  // lệnh trùng: chỉ ACK lại
-        link_sendAck(cmd.h.seq, ACK_OK);
-        continue;
-      }
-      lastCmdSeq = cmd.h.seq;
-      return true;
-    }
+    if (it.len != sizeof(AckPkt)) continue;
+    AckPkt a;
+    memcpy(&a, it.data, sizeof(a));
+    if (a.h.version != PROTO_VERSION || a.h.type != MSG_ACK || a.h.nodeId != NODE_ID) continue;
+    if (!proto_check(a)) continue;
+    learnBridge(it.mac);
+    if (pending && a.ackSeq == pendingPkt.h.seq) pending = false;
   }
-  return false;
 }
 
 void link_update() {

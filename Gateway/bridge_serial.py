@@ -1,4 +1,4 @@
-"""Kết nối USB Serial tới Bridge: đọc từng dòng JSON, gửi lệnh JSON.
+"""Kết nối USB Serial tới Bridge: đọc từng dòng JSON (Bridge chỉ gửi lên, không nhận lệnh).
 
 Định dạng bản tin xem Firmware/Bridge/README.md.
 """
@@ -18,26 +18,10 @@ class BridgeSerial:
         self.port = port
         self.baud = baud
         self.on_message = on_message
-        self._ser = None
-        self._write_lock = threading.Lock()
 
     def start(self):
         """Chạy thread đọc Serial nền. Thread tự mở lại cổng nếu Bridge bị rút ra cắm lại."""
         threading.Thread(target=self._run, name="bridge-serial", daemon=True).start()
-
-    def send(self, msg):
-        """Gửi một lệnh (dict) thành một dòng JSON. Trả về False nếu cổng chưa mở hoặc ghi lỗi."""
-        line = json.dumps(msg, separators=(",", ":")) + "\n"
-        with self._write_lock:
-            if self._ser is None:
-                return False
-            try:
-                self._ser.write(line.encode())
-                log.info("-> %s", line.strip())
-                return True
-            except serial.SerialException as e:
-                log.warning("write failed: %s", e)
-                return False
 
     def _open(self):
         """Mở cổng mà không kéo DTR/RTS để không làm reset ESP32."""
@@ -53,10 +37,9 @@ class BridgeSerial:
     def _run(self):
         """Vòng lặp: mở cổng, đọc từng dòng, đổi sang dict và gọi on_message."""
         while True:
+            ser = None
             try:
                 ser = self._open()
-                with self._write_lock:
-                    self._ser = ser
                 log.info("opened %s", self.port)
 
                 while True:
@@ -77,8 +60,6 @@ class BridgeSerial:
 
             except serial.SerialException as e:
                 log.warning("%s: %s, retry in 3 s", self.port, e)
-                with self._write_lock:
-                    if self._ser is not None:
-                        self._ser.close()
-                    self._ser = None
+                if ser is not None:
+                    ser.close()
                 time.sleep(3)
