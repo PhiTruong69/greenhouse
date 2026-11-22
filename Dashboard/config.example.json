@@ -1,0 +1,12 @@
+{
+  "coreiot_url": "https://app.coreiot.io",
+  "username": "email_dang_nhap_coreiot",
+  "password": "mat_khau_coreiot",
+  "sensor_device": "Node1-Garden",
+  "control_device": "Node2-Control",
+  "device_ids": {},
+  "node_timeout_s": 90,
+  "default_thresholds": { "soil_min": 30, "temp_max": 32 },
+  "http_port": 8080,
+  "db_path": "events.db"
+}

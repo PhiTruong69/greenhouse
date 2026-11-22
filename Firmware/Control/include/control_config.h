@@ -14,7 +14,7 @@
 // ---------- Chân relay (GPIO ESP32-S3 DevKitC-1 N16R8; tránh GPIO35–37 vì PSRAM octal) ----------
 #define PIN_RELAY_FAN    4
 #define PIN_RELAY_PUMP   5
-#define RELAY_ON_LEVEL   LOW   // relay opto 5V thường kích mức thấp; đổi thành HIGH nếu ngược
+#define RELAY_ON_LEVEL   HIGH   // relay opto 5V thường kích mức thấp; đổi thành HIGH nếu ngược
 
 // ---------- An toàn bơm ----------
 #define PUMP_MAX_ON_MS 60000  // bơm tự tắt sau tối đa 60 s, kể cả khi mất lệnh tắt hoặc mất mạng

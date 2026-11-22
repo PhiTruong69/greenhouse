@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Greenhouse IoT - Nhật ký sự kiện</title>
+<style>
+  :root {
+    --bg: #f5f6f4; --card: #fff; --text: #1d2420; --muted: #66706a; --line: #e1e4e0;
+    --green: #2f7d4f; --red: #b8402e; --blue: #2c63a8; --amber: #a86b12;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; flex: 1; }
+  main { max-width: 1100px; margin: 0 auto; padding: 20px 24px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 22px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .card h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 0 0 10px; display: flex; justify-content: space-between; }
+  .row { display: flex; justify-content: space-between; padding: 3px 0; }
+  .row span:first-child { color: var(--muted); }
+  .val { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; background: var(--muted); }
+  .on { background: var(--green); } .off { background: var(--red); } .warn { color: var(--red); }
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .toolbar h2 { font-size: 16px; margin: 0 auto 0 0; }
+  input, select, button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); }
+  button { cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; background: #fafbf9; }
+  td.time { font-variant-numeric: tabular-nums; white-space: nowrap; width: 90px; }
+  td.type { width: 130px; }
+  .tag { font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; }
+  .g-pump { color: var(--blue); } .g-threshold { color: var(--amber); } .g-node { color: var(--red); } .g-ok { color: var(--green); }
+  .empty { text-align: center; color: var(--muted); padding: 24px; }
+  .summary { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Greenhouse IoT - Nhật ký sự kiện (N06)</h1>
+  <span id="cloud" class="badge">CoreIOT</span>
+</header>
+<main>
+  <div class="grid">
+    <div class="card" id="sensor-card"><h2><span id="sensor-name">Node 1</span><span id="sensor-online" class="badge">-</span></h2><div id="sensor-body"></div></div>
+    <div class="card" id="control-card"><h2><span id="control-name">Node 2</span><span id="control-online" class="badge">-</span></h2><div id="control-body"></div></div>
+    <div class="card"><h2><span>Ngưỡng (shared attribute)</span></h2><div id="thr-body"></div></div>
+  </div>
+
+  <div class="toolbar">
+    <h2>Dòng thời gian</h2>
+    <input type="date" id="date">
+    <select id="group">
+      <option value="">Tất cả sự kiện</option>
+      <option value="pump">Bơm bật/tắt</option>
+      <option value="threshold">Vượt ngưỡng</option>
+      <option value="node">Node mất kết nối</option>
+    </select>
+    <button id="today">Hôm nay</button>
+  </div>
+  <p class="summary" id="summary"></p>
+  <table>
+    <thead><tr><th>Thời gian</th><th>Loại</th><th>Thiết bị</th><th>Nội dung</th></tr></thead>
+    <tbody id="events"></tbody>
+  </table>
+</main>
+<script>
+const LABELS = {
+  pump_on: ["Bơm bật", "g-pump"], pump_off: ["Bơm tắt", "g-pump"],
+  soil_low: ["Đất khô", "g-threshold"], soil_ok: ["Đất bình thường", "g-ok"],
+  temp_high: ["Nóng", "g-threshold"], temp_ok: ["Nhiệt độ bình thường", "g-ok"],
+  node_offline: ["Offline", "g-node"], node_online: ["Online", "g-ok"],
+};
+const $ = id => document.getElementById(id);
+const pad = n => String(n).padStart(2, "0");
+const localDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const clock = ts => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const fmt = (v, unit) => v === undefined || v === null ? "-" : `${v}${unit}`;
+const row = (k, v, cls = "") => `<div class="row"><span>${k}</span><span class="val ${cls}">${v}</span></div>`;
+
+function badge(el, online) {
+  el.textContent = online === true ? "online" : online === false ? "offline" : "chưa rõ";
+  el.className = "badge " + (online === true ? "on" : online === false ? "off" : "");
+}
+
+function ago(ts) {
+  if (!ts) return "-";
+  const s = Math.round((Date.now() - ts) / 1000);
+  return s < 60 ? `${s} s trước` : s < 3600 ? `${Math.round(s / 60)} phút trước` : clock(ts);
+}
+
+async function loadStatus() {
+  try {
+    const st = await (await fetch("/api/status")).json();
+    $("cloud").textContent = st.cloud_connected ? "CoreIOT: đã kết nối" : "CoreIOT: mất kết nối";
+    $("cloud").className = "badge " + (st.cloud_connected ? "on" : "off");
+
+    const s = st.devices[st.sensor], c = st.devices[st.control];
+    $("sensor-name").textContent = st.sensor;
+    $("control-name").textContent = st.control;
+    badge($("sensor-online"), s.online);
+    badge($("control-online"), c.online);
+    $("sensor-body").innerHTML =
+      row("Nhiệt độ", fmt(s.values.temperature, " °C"), st.alarm.temp ? "warn" : "") +
+      row("Độ ẩm không khí", fmt(s.values.humidity, " %")) +
+      row("Độ ẩm đất", fmt(s.values.soil, " %"), st.alarm.soil ? "warn" : "") +
+      row("Dữ liệu cuối", ago(s.last_seen));
+    const onoff = v => v === undefined ? "-" : v ? "BẬT" : "TẮT";
+    $("control-body").innerHTML =
+      row("Bơm", onoff(c.values.pump)) +
+      row("Quạt", onoff(c.values.fan)) +
+      row("Firmware", fmt(c.values.current_fw_version, "")) +
+      row("Dữ liệu cuối", ago(c.last_seen));
+    $("thr-body").innerHTML =
+      row("soil_min", fmt(st.thresholds.soil_min, " %")) +
+      row("temp_max", fmt(st.thresholds.temp_max, " °C")) +
+      row("Cảnh báo", [st.alarm.soil && "đất khô", st.alarm.temp && "nóng"].filter(Boolean).join(", ") || "không");
+  } catch (e) {
+    $("cloud").textContent = "Dashboard không phản hồi";
+    $("cloud").className = "badge off";
+  }
+}
+
+async function loadEvents() {
+  const q = new URLSearchParams({date: $("date").value, group: $("group").value});
+  const list = await (await fetch("/api/events?" + q)).json();
+  const counts = {};
+  for (const e of list) counts[e.type] = (counts[e.type] || 0) + 1;
+  $("summary").textContent = `${list.length} sự kiện` +
+    (list.length ? ": " + Object.entries(counts).map(([t, n]) => `${(LABELS[t] || [t])[0]} ${n}`).join(", ") : "");
+  $("events").innerHTML = list.length ? list.map(e => {
+    const [label, cls] = LABELS[e.type] || [e.type, ""];
+    return `<tr><td class="time">${clock(e.ts)}</td><td class="type"><span class="tag ${cls}">${label}</span></td>` +
+           `<td>${esc(e.device)}</td><td>${esc(e.message)}</td></tr>`;
+  }).join("") : `<tr><td colspan="4" class="empty">Không có sự kiện trong ngày này</td></tr>`;
+}
+
+$("date").value = localDate(new Date());
+$("date").onchange = $("group").onchange = loadEvents;
+$("today").onclick = () => { $("date").value = localDate(new Date()); loadEvents(); };
+loadStatus(); loadEvents();
+setInterval(loadStatus, 3000);
+setInterval(() => { if ($("date").value === localDate(new Date())) loadEvents(); }, 5000);
+</script>
+</body>
+</html>
