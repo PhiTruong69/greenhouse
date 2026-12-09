@@ -2,9 +2,11 @@
 
 Firmware cho ESP32-S3 DevKitC-1 (N16R8):
 
-- Điều khiển **relay 2 kênh**: quạt và đèn.
+- Điều khiển **relay 2 kênh**: quạt và bơm. Bơm có giới hạn thời gian chạy để an toàn.
 - Kết nối **WiFi + MQTT thẳng tới CoreIOT**, không đi qua Gateway.
-- Nhận **RPC** từ dashboard và RuleChain: `setFan`, `setLight`, `getFan`, `getLight`.
+- Nhận **RPC** từ dashboard và RuleChain: `setFan`, `setPump`, `getFan`, `getPump`.
+
+Node 2 là nơi **điều khiển** duy nhất của hệ thống; Node 1 chỉ đo. RuleChain lấy số liệu của `Node1-Garden` để quyết định bật quạt hoặc bơm ở `Node2-Control`.
 - Cập nhật firmware qua mạng bằng **OTA** (mã T14), dùng ThingsBoard Arduino SDK 0.15.
 
 ## Cấu trúc thư mục
@@ -16,20 +18,23 @@ Control/
 ├─ include/secrets.h            WiFi + access token (KHÔNG đưa lên git)
 ├─ include/secrets.example.h    mẫu của secrets.h
 └─ lib/
-   ├─ Relay/                    bật/tắt relay quạt, đèn
+   ├─ Relay/                    bật/tắt relay quạt, bơm; tự tắt bơm khi hết giờ
    └─ CoreIot/                  WiFi, MQTT, RPC, OTA (ThingsBoard SDK)
 ```
 
-Có một task FreeRTOS là `netTask`, chạy trên core 1. Task này lo WiFi/MQTT, xử lý RPC (đổi trạng thái relay ngay trong callback), OTA và gửi trạng thái. Mọi việc đều nằm trong một task, nên không cần queue hay mutex.
+Có một task FreeRTOS là `netTask`, chạy trên core 1. Task này lo WiFi/MQTT, xử lý RPC (đổi trạng thái relay ngay trong callback), OTA, gửi trạng thái, và tự tắt bơm khi hết giờ. Việc tự tắt vẫn chạy cả khi mất WiFi. Mọi việc đều nằm trong một task, nên không cần queue hay mutex.
 
 ## Đấu nối
 
 | Thiết bị | Chân | ESP32-S3 |
 |---|---|---|
 | Relay IN1 (quạt) | IN1 | GPIO4 (`PIN_RELAY_FAN`) |
-| Relay IN2 (đèn) | IN2 | GPIO5 (`PIN_RELAY_LIGHT`) |
+| Relay IN2 (bơm) | IN2 | GPIO5 (`PIN_RELAY_PUMP`) |
 | Relay VCC / GND | | 5V / GND |
-| Quạt 5 V, LED + 220 Ω | | qua tiếp điểm COM/NO của relay |
+| Quạt 5 V | | qua tiếp điểm COM/NO của kênh 1 |
+| Bơm chìm 3–6 V | | qua tiếp điểm COM/NO của kênh 2, nguồn sạc USB 5 V **riêng**, chỉ nối chung GND |
+
+Bơm phải dùng nguồn riêng: dòng khởi động của bơm làm sụt áp, có thể khiến ESP32 reset.
 
 Relay opto thường **kích mức thấp**, nên mặc định `RELAY_ON_LEVEL = LOW`. Nếu thấy quạt bật khi lệnh là tắt, đổi thành `HIGH`.
 
@@ -40,7 +45,7 @@ Relay opto thường **kích mức thấp**, nên mặc định `RELAY_ON_LEVEL 
 3. Copy `include/secrets.example.h` thành `include/secrets.h`, điền tên WiFi, mật khẩu và token.
 4. Kiểm tra `COREIOT_HOST` trong `control_config.h`, mặc định là `app.coreiot.io`, port 1883.
 5. Nạp firmware qua USB lần đầu: `pio run -t upload`.
-6. Trên CoreIOT, mở **Latest telemetry** của device. Bạn sẽ thấy `fan`, `light`, `current_fw_title = node2-control`, `current_fw_version = 1.0.0`.
+6. Trên CoreIOT, mở **Latest telemetry** của device. Bạn sẽ thấy `fan`, `pump`, `current_fw_title = node2-control`, `current_fw_version`.
 
 Từ lần nạp thứ hai trở đi có thể dùng OTA (xem bên dưới).
 
@@ -49,13 +54,21 @@ Từ lần nạp thứ hai trở đi có thể dùng OTA (xem bên dưới).
 Tạo dashboard, thêm widget **Switch control** và trỏ tới device `Node2-Control`:
 
 - Quạt: RPC set value method `setFan`, get value method `getFan`.
-- Đèn: `setLight` / `getLight`.
+- Bơm: `setPump` / `getPump`. Trạng thái ban đầu của switch nên lấy từ telemetry `pump` thay vì `getPump`, để switch tự về OFF khi bơm tự tắt.
 
-Tham số RPC nhận được các dạng `true`/`false`, `1`/`0`, `{"value": true}` hoặc `{"enabled": true}`. Vì vậy RuleChain (TV5) có thể gửi:
+| Method | params | Ghi chú |
+|---|---|---|
+| `setFan` | `true`/`false`, `1`/`0`, `{"value": true}` | Quạt chạy tới khi có lệnh tắt |
+| `setPump` | như trên, thêm `{"value": true, "duration": 30}` | `duration` tính bằng giây. Bỏ trống hoặc lớn hơn 60 thì bơm chạy tối đa `PUMP_MAX_ON_MS` = 60 s |
+| `getFan`, `getPump` | không cần | trả `true`/`false` |
+
+RuleChain (TV5) có thể gửi:
 
 ```json
-{"method": "setFan", "params": true}
+{"method": "setPump", "params": {"value": true, "duration": 30}}
 ```
+
+Mỗi khi relay đổi trạng thái (do RPC hoặc do bơm tự tắt), node gửi ngay telemetry `fan` và `pump`. Ngoài ra node còn gửi lại hai giá trị này mỗi 30 s.
 
 ## OTA – cập nhật firmware qua mạng
 
@@ -97,7 +110,7 @@ Firmware gọi hai hàm của SDK:
 
 ### Demo OTA từng bước (luồng E trong kiến trúc)
 
-1. Trong `control_config.h`, sửa `FW_VERSION` thành `"1.1.0"`, rồi thay đổi một chỗ dễ thấy (ví dụ dòng log `[BOOT]`).
+1. Trong `control_config.h`, tăng `FW_VERSION` (bản hiện tại là `"1.2.0"`: bỏ đèn, thêm bơm), rồi thay đổi một chỗ dễ thấy (ví dụ dòng log `[BOOT]`).
 2. Chạy `pio run`. File cần upload là `.pio/build/esp32-s3-devkitc-1/firmware.bin`.
 3. Trên CoreIOT, vào **Advanced features → OTA updates → + Add package**:
    - **Title**: `node2-control`, phải trùng `FW_TITLE`.
@@ -113,7 +126,7 @@ Firmware gọi hai hàm của SDK:
 
 - **Không tự quay về bản cũ.** Nếu bản mới chạy được nhưng không kết nối được WiFi hoặc MQTT (ví dụ sai token), node không tự lùi về bản trước. Khi đó phải nạp lại qua USB. Trước khi OTA, hãy thử bản mới qua USB trước.
 - Đang dùng MQTT **không mã hoá** (port 1883), xác thực bằng access token. Muốn bảo mật hơn thì chuyển sang port 8883 với `WiFiClientSecure`.
-- Khi khởi động lại sau OTA, relay về trạng thái **tắt**. RuleChain sẽ bật lại quạt ở lần kiểm tra nhiệt độ kế tiếp.
+- Khi khởi động lại sau OTA, cả hai relay về trạng thái **tắt**. RuleChain sẽ bật lại quạt ở lần kiểm tra nhiệt độ kế tiếp.
 
 ## Build, nạp, xem log
 
@@ -128,12 +141,14 @@ Với `-DARDUINO_USB_CDC_ON_BOOT=1`, log đi ra cổng **USB** (native). Nếu m
 Ví dụ log:
 
 ```
-[BOOT] node2-control 1.0.0
+[BOOT] node2-control 1.2.0
 [WIFI] connecting to MyWifi
 [MQTT] connecting app.coreiot.io:1883
 [MQTT] connected
-[MQTT] subscribe ok, fw node2-control 1.0.0
+[MQTT] subscribe ok, fw node2-control 1.2.0
 [RELAY] fan ON
+[RELAY] pump ON (30 s)
+[RELAY] pump OFF
 ```
 
 | Triệu chứng | Kiểm tra |
@@ -142,3 +157,4 @@ Ví dụ log:
 | `[MQTT] connect failed` lặp lại | Sai token, sai `COREIOT_HOST`, mạng chặn port 1883 |
 | `fw_state = FAILED`, lỗi title | `Title` của gói khác `FW_TITLE` |
 | OTA lặp lại liên tục | `FW_VERSION` trong bản build khác version của gói |
+| ESP32 reset khi bơm chạy | Bơm đang dùng chung nguồn với ESP32; chuyển sang nguồn 5 V riêng, chỉ nối chung GND |

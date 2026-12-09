@@ -1,6 +1,6 @@
 // CoreIot – Kết nối WiFi + MQTT tới CoreIOT bằng ThingsBoard SDK.
-//  - RPC: setFan, setLight (bật/tắt), getFan, getLight (cho widget switch đọc trạng thái).
-//  - Telemetry: fan, light (khi thay đổi và mỗi STATE_PERIOD_MS).
+//  - RPC: setFan, setPump (bật/tắt; bơm có duration), getFan, getPump (cho widget switch).
+//  - Telemetry: fan, pump (khi thay đổi và mỗi STATE_PERIOD_MS).
 //  - OTA (T14): báo current_fw_title/version, nhận gói mới, tải theo chunk,
 //    kiểm checksum, ghi vào phân vùng OTA còn lại rồi khởi động lại.
 // Các hàm coreiot_* chỉ được gọi từ một task duy nhất (netTask).

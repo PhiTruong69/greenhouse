@@ -5,7 +5,7 @@
 
 // ---------- Firmware (OTA so sánh 2 giá trị này với gói trên CoreIOT) ----------
 #define FW_TITLE   "node2-control"  // phải trùng "Title" của OTA package trên CoreIOT
-#define FW_VERSION "1.0.0"          // tăng mỗi lần build bản mới để OTA
+#define FW_VERSION "1.2.0"          // tăng mỗi lần build bản mới để OTA
 
 // ---------- CoreIOT (nền ThingsBoard) ----------
 #define COREIOT_HOST "app.coreiot.io"
@@ -13,11 +13,14 @@
 
 // ---------- Chân relay (GPIO ESP32-S3 DevKitC-1 N16R8; tránh GPIO35–37 vì PSRAM octal) ----------
 #define PIN_RELAY_FAN    4
-#define PIN_RELAY_LIGHT  5
-#define RELAY_ON_LEVEL   LOW   // relay opto 5V thường kích mức thấp; đổi thành HIGH nếu ngược
+#define PIN_RELAY_PUMP   5
+#define RELAY_ON_LEVEL   HIGH   // relay opto 5V thường kích mức thấp; đổi thành HIGH nếu ngược
+
+// ---------- An toàn bơm ----------
+#define PUMP_MAX_ON_MS 60000  // bơm tự tắt sau tối đa 60 s, kể cả khi mất lệnh tắt hoặc mất mạng
 
 // ---------- Chu kỳ ----------
-#define STATE_PERIOD_MS      30000  // gửi lại trạng thái quạt/đèn định kỳ (ngoài lúc thay đổi)
+#define STATE_PERIOD_MS      30000  // gửi lại trạng thái quạt/bơm định kỳ (ngoài lúc thay đổi)
 #define RECONNECT_PERIOD_MS  5000   // thời gian chờ giữa các lần thử kết nối MQTT
 
 // ---------- OTA ----------
